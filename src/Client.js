@@ -542,26 +542,51 @@ class Client extends EventEmitter {
         this._framenavigatedRegistered = true;
 
         this.pupPage.on('framenavigated', async (frame) => {
-            if (frame.parentFrame() !== null) return;
+            // PATCH AZZA 16-jul-2026: este handler async NAO tinha try/catch.
+            // Quando o WhatsApp Web recarrega a pagina sozinho (pos-ready), o
+            // evaluate() abaixo roda no MEIO da navegacao e estoura ("execution
+            // context destroyed" / detached frame). A excecao virava
+            // unhandledRejection -> o app derrubava o client -> loop infinito
+            // conectar/cair. Blindado: try/catch + espera a pagina assentar +
+            // 1 retry do inject.
+            try {
+                if (frame.parentFrame() !== null) return;
 
-            const isLogout =
-                frame.url().includes('post_logout=1') || this.lastLoggedOut;
+                const isLogout =
+                    frame.url().includes('post_logout=1') || this.lastLoggedOut;
 
-            if (isLogout) {
-                this.emit(Events.DISCONNECTED, 'LOGOUT');
-                await this.authStrategy.logout();
-                await this.authStrategy.beforeBrowserInitialized();
-                await this.authStrategy.afterBrowserInitialized();
-                this.lastLoggedOut = false;
+                if (isLogout) {
+                    this.emit(Events.DISCONNECTED, 'LOGOUT');
+                    await this.authStrategy.logout();
+                    await this.authStrategy.beforeBrowserInitialized();
+                    await this.authStrategy.afterBrowserInitialized();
+                    this.lastLoggedOut = false;
+                }
+
+                let storeAvailable = false;
+                try {
+                    storeAvailable = await this.pupPage.evaluate(() => {
+                        return typeof window.WWebJS !== 'undefined';
+                    });
+                } catch (_) {
+                    // contexto destruido no meio da navegacao => tratar como
+                    // "store indisponivel" e reinjetar apos assentar
+                    storeAvailable = false;
+                }
+
+                if (!isLogout && storeAvailable) return;
+
+                await this.inject();
+            } catch (err) {
+                console.error('[wwebjs][patch] reinject pos-navegacao falhou:', err.message);
+                try {
+                    await new Promise((resolve) => setTimeout(resolve, 3000));
+                    await this.inject();
+                    console.error('[wwebjs][patch] reinject retry OK');
+                } catch (err2) {
+                    console.error('[wwebjs][patch] reinject retry falhou:', err2.message);
+                }
             }
-
-            const storeAvailable = await this.pupPage.evaluate(() => {
-                return typeof window.WWebJS !== 'undefined';
-            });
-
-            if (!isLogout && storeAvailable) return;
-
-            await this.inject();
         });
     }
 
