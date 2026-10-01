@@ -1363,8 +1363,7 @@ class Client extends EventEmitter {
         this._framenavigatedRegistered = false;
 
         const browser = this.pupBrowser;
-        const isConnected = browser?.isConnected?.();
-        if (isConnected) {
+        if (browser?.connected) {
             await browser.close();
         }
         await this.authStrategy.destroy();
@@ -1380,7 +1379,7 @@ class Client extends EventEmitter {
         await this.pupBrowser.close();
 
         let maxDelay = 0;
-        while (this.pupBrowser.isConnected() && maxDelay < 10) {
+        while (this.pupBrowser.connected && maxDelay < 10) {
             // waits a maximum of 1 second before calling the AuthStrategy
             await new Promise((resolve) => setTimeout(resolve, 100));
             maxDelay++;
